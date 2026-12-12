@@ -19,6 +19,8 @@ class Prefs(ctx: Context) {
     val standby get() = str("standby", "black")
     /** hot (camera always on) | eco (camera wakes on press) */
     val mode get() = str("mode", "hot")
+    /** Seconds of footage kept from before the press (Hot mode only). 0 = off. */
+    val prerollSec get() = str("preroll", "10").toIntOrNull() ?: 0
     val maxMin get() = str("maxMin", "20").toIntOrNull() ?: 20
     val beep get() = bool("beep", true)
     val vibrate get() = bool("vibrate", true)

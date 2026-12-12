@@ -1,6 +1,7 @@
 package com.tightline.cam
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -21,13 +22,10 @@ import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -213,6 +211,7 @@ class MainActivity : ComponentActivity() {
         val qual = if (armed && s != null) s.qualityLabel else prefs.profile(orientName == "Portrait").let { "${RecorderService.resLabel(it.res)}${it.fps}" }
         statusTv.text = when {
             s?.isRecording == true -> "● RECORDING · $orientName $qual"
+            s?.saving == true -> "Saving clip… · $orientName $qual"
             armed -> "ARMED · $orientName $qual · waiting for the remote"
             else -> "Not armed · will film $orientName $qual"
         }
@@ -286,22 +285,42 @@ class MainActivity : ComponentActivity() {
         parent.addView(r)
     }
 
-    private fun spinner(parent: LinearLayout, label: String, key: String, def: String,
+    /**
+     * A setting row: the current value is plain text (not tappable), and only the
+     * separate ▼ button opens the list. Scrolling past it can't change anything.
+     */
+    private fun chooser(parent: LinearLayout, label: String, key: String, def: String,
                         opts: List<Pair<String, String>>, onChange: () -> Unit = {}) {
-        parent.addView(text(label, 14f, muted).apply { setPadding(0, dp(8), 0, 0) })
-        val sp = Spinner(this)
-        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts.map { it.second })
-        val cur = prefs.str(key, def)
-        sp.setSelection(opts.indexOfFirst { it.first == cur }.coerceAtLeast(0), false)
-        var ready = false
-        sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (!ready) { ready = true; return }
-                prefs.put(key, opts[pos].first); onChange()
-            }
-            override fun onNothingSelected(p: AdapterView<*>?) {}
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
         }
-        parent.addView(sp)
+        val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val valueTv = text("", 16f, Color.WHITE)
+        fun showValue() { valueTv.text = opts.firstOrNull { it.first == prefs.str(key, def) }?.second ?: opts[0].second }
+        showValue()
+        labels.addView(text(label, 13f, muted))
+        labels.addView(valueTv)
+        row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val btn = Button(this).apply {
+            text = "▼"; textSize = 18f
+            setOnClickListener {
+                val cur = opts.indexOfFirst { it.first == prefs.str(key, def) }.coerceAtLeast(0)
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(label)
+                    .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), cur) { d, which ->
+                        d.dismiss()
+                        if (opts[which].first != prefs.str(key, def)) {
+                            prefs.put(key, opts[which].first); showValue(); onChange()
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+        row.addView(btn, LinearLayout.LayoutParams(dp(64), dp(52)))
+        parent.addView(row)
     }
 
     private fun switch(parent: LinearLayout, label: String, key: String, def: Boolean) {
@@ -346,7 +365,7 @@ class MainActivity : ComponentActivity() {
         col.addView(camTv); col.addView(micTv); col.addView(remoteTv)
 
         section(col, "Orientation")
-        spinner(col, "This phone films in", "orient", "auto", listOf(
+        chooser(col, "This phone films in", "orient", "auto", listOf(
             "auto" to "Auto-detect (how it's held when you ARM)",
             "landscape" to "Always landscape",
             "portrait" to "Always portrait"
@@ -354,26 +373,30 @@ class MainActivity : ComponentActivity() {
         col.addView(text("While armed, the screen and the video stay locked to this orientation.", 13f, muted))
 
         section(col, "▭ Landscape quality")
-        spinner(col, "Resolution", "lRes", "UHD", resOpts) { onSettingsChanged() }
-        spinner(col, "Frame rate", "lFps", "30", fpsOpts) { onSettingsChanged() }
-        spinner(col, "Bitrate", "lBr", "0", brOpts) { onSettingsChanged() }
+        chooser(col, "Resolution", "lRes", "UHD", resOpts) { onSettingsChanged() }
+        chooser(col, "Frame rate", "lFps", "30", fpsOpts) { onSettingsChanged() }
+        chooser(col, "Bitrate", "lBr", "0", brOpts) { onSettingsChanged() }
 
         section(col, "▯ Portrait quality")
-        spinner(col, "Resolution", "pRes", "FHD", resOpts) { onSettingsChanged() }
-        spinner(col, "Frame rate", "pFps", "30", fpsOpts) { onSettingsChanged() }
-        spinner(col, "Bitrate", "pBr", "0", brOpts) { onSettingsChanged() }
+        chooser(col, "Resolution", "pRes", "FHD", resOpts) { onSettingsChanged() }
+        chooser(col, "Frame rate", "pFps", "30", fpsOpts) { onSettingsChanged() }
+        chooser(col, "Bitrate", "pBr", "0", brOpts) { onSettingsChanged() }
 
         section(col, "Standby")
-        spinner(col, "Standby style", "standby", "black", listOf(
+        chooser(col, "Standby style", "standby", "black", listOf(
             "black" to "Black screen (screen stays on, most reliable)",
             "off" to "Screen off (press the power button after ARM)"
         ))
         col.addView(text("Screen off saves the most battery. If your remote ever doesn't trigger with the screen off, use Black screen. It always works.", 13f, muted))
-        spinner(col, "Camera while waiting", "mode", "hot", listOf(
+        chooser(col, "Camera while waiting", "mode", "hot", listOf(
             "hot" to "Hot: instant start",
             "eco" to "Eco: camera sleeps, ~1 s start delay, saves battery"
         )) { onSettingsChanged() }
-        spinner(col, "Auto-stop a clip after", "maxMin", "20", listOf(
+        chooser(col, "Pre-roll: keep footage from before you press (Hot mode)", "preroll", "10", listOf(
+            "0" to "Off", "5" to "5 seconds", "10" to "10 seconds", "15" to "15 seconds", "30" to "30 seconds", "60" to "60 seconds"
+        )) { onSettingsChanged() }
+        col.addView(text("With pre-roll on, the camera quietly keeps the last moments in a buffer, so the strike is in the clip. It uses about as much battery as recording.", 13f, muted))
+        chooser(col, "Auto-stop a clip after", "maxMin", "20", listOf(
             "10" to "10 minutes", "20" to "20 minutes", "30" to "30 minutes", "60" to "60 minutes", "120" to "2 hours"))
         switch(col, "Beep when recording starts/stops", "beep", true)
         switch(col, "Vibrate when recording starts/stops", "vibrate", true)
